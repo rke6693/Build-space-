@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sleighline Santa Tracker</title>
+<meta name="claude:search" content="A photorealistic 3D Santa tracker: follow Santa's sleigh and reindeer across a NASA-imaged Earth on Christmas Eve, with live position, gifts delivered, next stops and your own city's arrival time. Night-side city lights, a full-moon sky, real stars and a timeline to preview or replay the whole flight. Also known as a Christmas Eve flight tracker or Santa map.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05070c">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE   occasion: a calm, luxurious night flight; wonder carried by the picture, not by decoration
+   IDEA    the flight deck of a magical airline: a real Earth seen from orbit, a cockpit's worth of live instruments
+   PICTURE full-bleed photoreal globe from NASA imagery with the sleigh, reindeer and stardust trail in front
+   COLOUR  the night render itself, snow white #f5f2ec ink, holly red #ff4d4f accent, candlelight #ffcf8a for Santa's light only
+   TYPE    Instrument Serif for place names and the brand + Inter for instruments
+   LAYOUT  globe fills the screen; brand top left, view controls top right, live card bottom left, your stop and up next bottom right, timeline across the foot; phones get one tabbed sheet */
+:root{color-scheme:dark;--ink:#f5f2ec;--muted:#aeb6c4;--faint:#7d8696;--glass:rgba(8,11,19,.62);--glass2:rgba(14,18,30,.72);--line:rgba(255,255,255,.1);--holly:#ff4d4f;--candle:#ffcf8a;--r:16px;--pad:max(16px,env(safe-area-inset-left,0px))}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:#05070c;color:var(--ink);font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none}
+.serif{font-family:"Instrument Serif",Georgia,"Times New Roman",serif;font-weight:400}
+.num{font-variant-numeric:tabular-nums}
+
+#boot{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:radial-gradient(120% 90% at 50% 110%,#16203a 0%,#070a12 55%,#04060a 100%);transition:opacity .9s ease}
+#boot.gone{opacity:0;pointer-events:none}
+.boot-in{width:min(440px,86vw)}
+.boot-in h1{font-size:clamp(40px,8vw,64px);line-height:1;margin:0 0 6px;letter-spacing:-.01em}
+.boot-in p{margin:0 0 22px;color:var(--muted)}
+.bar{height:3px;background:rgba(255,255,255,.1);border-radius:3px;overflow:hidden}
+#boot-bar{height:100%;width:2%;background:linear-gradient(90deg,#ffcf8a,#fff2dc);transition:width .25s ease}
+#boot-text{margin-top:10px;font-size:13px;color:var(--faint)}
+
+#hud{position:fixed;inset:0;z-index:5;pointer-events:none;display:grid;grid-template-rows:auto minmax(0,1fr) minmax(0,auto) auto;padding:max(14px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(12px,env(safe-area-inset-bottom,0px)) var(--pad);gap:12px}
+#hud>*{pointer-events:none}
+.panel,.btn,.seg,#timeline,#tabs{pointer-events:auto}
+.panel{background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%);border:1px solid var(--line);border-radius:var(--r)}
+
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.brand{display:flex;flex-direction:column;gap:6px}
+.brand h1{margin:0;font-size:clamp(28px,3.4vw,40px);line-height:1;letter-spacing:-.01em;text-shadow:0 1px 18px rgba(0,0,0,.6)}
+#status{pointer-events:auto;display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;border-radius:999px;font-size:13px;color:var(--ink);width:max-content;max-width:100%}
+#status i{width:8px;height:8px;border-radius:50%;background:var(--candle);box-shadow:0 0 10px var(--candle);flex:none}
+#status.live i{background:var(--holly);box-shadow:0 0 10px var(--holly);animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.tools{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.seg{display:flex;padding:3px;gap:2px;border-radius:12px}
+.seg button,.btn{border:0;background:transparent;border-radius:9px;min-height:40px;padding:0 12px;cursor:pointer;color:var(--muted);font-weight:500;display:inline-flex;align-items:center;gap:6px}
+.seg button[aria-pressed=true]{background:rgba(255,255,255,.12);color:var(--ink)}
+.btn{min-width:44px;justify-content:center;background:var(--glass);border:1px solid var(--line);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+.btn[aria-pressed=true]{color:var(--ink);background:rgba(255,77,79,.22);border-color:rgba(255,77,79,.45)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--candle);outline-offset:2px}
+.seg button:hover,.btn:hover{color:var(--ink)}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+#countdown{justify-self:center;align-self:start;text-align:center;padding:14px 22px;margin-top:4px;display:none}
+#countdown.on{display:block}
+#countdown small{display:block;color:var(--muted);font-size:13px}
+#countdown b{display:block;font-size:clamp(30px,5vw,48px);line-height:1.1;font-weight:400}
+
+.cards{display:grid;grid-template-columns:minmax(0,360px) 1fr minmax(0,340px);align-items:end;gap:12px;min-height:0;height:100%}
+.col{display:flex;flex-direction:column;gap:12px;min-height:0;max-height:100%}
+.cards>.card,.col>.card{max-height:100%;overflow:hidden}
+#p-mine{flex:none}
+#p-next{min-height:0;display:flex;flex-direction:column}
+#upnext{min-height:0;overflow:hidden}
+.card{padding:16px 18px}
+.eyebrow{font-size:13px;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
+#now-name{font-size:clamp(30px,3.2vw,42px);line-height:1.02;margin:2px 0 2px;letter-spacing:-.01em;overflow-wrap:anywhere}
+#now-sub{color:var(--muted);font-size:14px}
+.next{display:flex;justify-content:space-between;gap:10px;align-items:baseline;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
+.next b{font-weight:600}
+.gifts{margin-top:12px}
+.gifts small{color:var(--muted);font-size:13px}
+#gifts{display:block;font-size:clamp(26px,2.6vw,34px);font-weight:600;letter-spacing:-.02em;line-height:1.1;white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin-top:12px}
+.stats div{display:flex;flex-direction:column}
+.stats small{color:var(--muted);font-size:12.5px}
+.stats b{font-weight:600;font-size:15px;white-space:nowrap}
+#units{background:none;border:0;padding:0;color:var(--muted);cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;min-height:auto}
+
+.search{position:relative;margin-top:10px}
+#q{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06);padding:0 14px;font-size:16px}
+#q::placeholder{color:var(--faint)}
+#sugg{position:absolute;left:0;right:0;bottom:calc(100% + 6px);margin:0;padding:6px;list-style:none;background:var(--glass2);border:1px solid var(--line);border-radius:12px;-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);display:none;max-height:300px;overflow:auto}
+#sugg.on{display:block}
+#sugg li{padding:9px 10px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;gap:10px}
+#sugg li span{color:var(--muted);font-size:13px;text-align:right}
+#sugg li[aria-selected=true],#sugg li:hover{background:rgba(255,255,255,.1)}
+#mine-result{margin-top:12px;display:none}
+#mine-result.on{display:block}
+#mine-name{font-size:26px;line-height:1.05}
+#mine-when{color:var(--muted);font-size:14px;margin-top:2px}
+#mine-count{font-size:20px;font-weight:600;margin-top:6px}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.cta{border:0;border-radius:10px;min-height:40px;padding:0 14px;background:var(--holly);color:#fff;font-weight:600;cursor:pointer}
+.cta.ghost{background:rgba(255,255,255,.08);color:var(--ink);border:1px solid var(--line)}
+
+#upnext{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:2px}
+#upnext li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:7px 0;border-top:1px solid var(--line)}
+#upnext li:first-child{border-top:0}
+#upnext b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#upnext span{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#upnext em{font-style:normal;white-space:nowrap;text-align:right}
+
+#timeline{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:8px 10px 8px 8px}
+#play{width:44px;height:44px;border-radius:12px;border:0;background:rgba(255,255,255,.1);cursor:pointer;display:grid;place-items:center}
+#speeds{display:flex;gap:2px}
+#speeds button{min-height:36px;padding:0 9px;font-size:13px}
+.scrub{position:relative;padding:14px 0 16px}
+#ticks{position:absolute;left:0;right:0;bottom:0;height:14px;font-size:11px;color:var(--faint)}
+#ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+#scrub{width:100%;-webkit-appearance:none;appearance:none;background:transparent;height:24px;margin:0;cursor:pointer}
+#scrub::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,var(--candle) var(--p,0%),rgba(255,255,255,.18) var(--p,0%))}
+#scrub::-moz-range-track{height:4px;border-radius:4px;background:linear-gradient(90deg,var(--candle) var(--p,0%),rgba(255,255,255,.18) var(--p,0%))}
+#scrub::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#fff;margin-top:-7px;box-shadow:0 0 0 4px rgba(255,207,138,.35)}
+#scrub::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:50%;background:#fff;box-shadow:0 0 0 4px rgba(255,207,138,.35)}
+#clock{font-size:13px;color:var(--muted);white-space:nowrap;text-align:right;line-height:1.3}
+#clock b{display:block;color:var(--ink);font-weight:600;font-size:14px}
+#live{min-height:40px;border-radius:10px;border:1px solid var(--line);background:transparent;padding:0 12px;cursor:pointer;font-weight:600;color:var(--muted);display:inline-flex;align-items:center;gap:6px}
+#live[aria-pressed=true]{color:#fff;border-color:rgba(255,77,79,.5);background:rgba(255,77,79,.2)}
+#live i{width:7px;height:7px;border-radius:50%;background:currentColor}
+
+#tabs{display:none}
+.lbl{position:fixed;left:0;top:0;z-index:4;pointer-events:none;transform:translate(-50%,-130%);padding:4px 10px;border-radius:999px;font-size:12.5px;white-space:nowrap;background:rgba(8,11,19,.7);border:1px solid var(--line);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);opacity:0;transition:opacity .25s}
+.lbl.on{opacity:1}
+.lbl::after{content:"";position:absolute;left:50%;top:100%;width:1px;height:10px;background:rgba(255,255,255,.4)}
+#lbl-mine{border-color:rgba(255,77,79,.6)}
+
+#about{position:fixed;inset:0;z-index:30;display:none;place-items:center;background:rgba(3,5,9,.6);padding:16px}
+#about.on{display:grid}
+#about .card{max-width:620px;max-height:86vh;overflow:auto;background:var(--glass2)}
+#about h2{font-size:34px;margin:0 0 8px;line-height:1.05}
+#about h3{font-size:15px;margin:16px 0 4px}
+#about p,#about li{color:#d5d9e0;font-size:14.5px}
+#about ul{padding-left:18px;margin:6px 0}
+#about a{color:var(--candle)}
+
+@media (max-width:1100px){.cards{grid-template-columns:minmax(0,330px) 1fr minmax(0,320px)}}
+@media (max-width:860px){
+  .cards{grid-template-columns:minmax(0,1fr);max-width:440px}
+  .col{gap:0}
+  #tabs{display:flex;margin-bottom:8px}
+  .cards .card{display:none}
+  .cards .card.show{display:block}
+  .brand h1{font-size:28px}
+  .seg .t{display:none}
+  #timeline{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"play scrub live" "speeds speeds clock"}
+  #play{grid-area:play}.scrub{grid-area:scrub}#live{grid-area:live}#speeds{grid-area:speeds}#clock{grid-area:clock}
+}
+@media (max-width:600px){
+  #hud{gap:8px}
+  .card{padding:14px 15px}
+  #now-name{font-size:30px}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #countdown{padding:10px 16px}
+  .tools .btn.opt{display:none}
+}
+@media (max-height:640px) and (min-width:861px){.stats,.gifts small{display:none}}
+@media (prefers-reduced-motion:reduce){#status.live i{animation:none}#boot{transition:none}}
+</style>
+</head>
+<body>
+<div id="stage" aria-label="3D globe showing Santa's sleigh" role="img"></div>
+
+<div id="boot">
+  <div class="boot-in">
+    <h1 class="serif">Sleighline</h1>
+    <p>Preparing a photoreal Christmas Eve Earth from NASA imagery.</p>
+    <div class="bar"><div id="boot-bar"></div></div>
+    <div id="boot-text" class="num">Starting…</div>
+  </div>
+</div>
+
+<div id="hud">
+  <div class="top">
+    <div class="brand">
+      <h1 class="serif">Sleighline</h1>
+      <button id="status" class="panel" type="button" aria-live="polite"><i></i><span id="status-text">Loading</span></button>
+    </div>
+    <div class="tools">
+      <div class="seg panel" id="cams" role="group" aria-label="Camera">
+        <button type="button" data-cam="follow" aria-pressed="true"><svg class="i" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><span class="t">Follow</span></button>
+        <button type="button" data-cam="cinematic" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg><span class="t">Cinematic</span></button>
+        <button type="button" data-cam="globe" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg><span class="t">Globe</span></button>
+      </div>
+      <button class="btn" id="snd" type="button" aria-pressed="false" aria-label="Sleigh bells sound"><svg class="i" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path id="snd-wave" d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/></svg></button>
+      <button class="btn opt" id="fs" type="button" aria-label="Full screen"><svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button class="btn" id="info" type="button" aria-label="About this tracker"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>
+    </div>
+  </div>
+
+  <div id="countdown" class="panel"><small>Santa leaves the North Pole in</small><b class="serif num" id="cd">–</b><small id="cd-sub"></small></div>
+
+  <div>
+    <div class="seg panel" id="tabs" role="tablist" aria-label="Panels">
+      <button type="button" role="tab" data-tab="p-now" aria-pressed="true">Now</button>
+      <button type="button" role="tab" data-tab="p-mine" aria-pressed="false">Your stop</button>
+      <button type="button" role="tab" data-tab="p-next" aria-pressed="false">Up next</button>
+    </div>
+    <div class="cards">
+      <section class="panel card show" id="p-now" aria-label="Santa now">
+        <div class="eyebrow"><span id="now-label">Now over</span><span id="now-local" class="num"></span></div>
+        <div id="now-name" class="serif">North Pole</div>
+        <div id="now-sub">Santa's village</div>
+        <div class="gifts"><small>Gifts delivered</small><b id="gifts" class="num">0</b></div>
+        <div class="stats num">
+          <div><small>Distance flown</small><b id="st-dist">0 km</b></div>
+          <div><small>Speed</small><b id="st-speed">0 km/h</b></div>
+          <div><small>Stops</small><b id="st-stops">0</b></div>
+          <div><small>Moonlight</small><b id="st-moon">–</b></div>
+        </div>
+        <div class="next"><span>Next <b id="next-name">–</b></span><span id="next-eta" class="num"></span></div>
+      </section>
+      <div></div>
+      <div class="col">
+        <section class="panel card" id="p-mine" aria-label="Your stop">
+          <div class="eyebrow"><span>Your stop</span><button id="units" type="button">Metric</button></div>
+          <div id="mine-result">
+            <div id="mine-name" class="serif">–</div>
+            <div id="mine-when" class="num"></div>
+            <div id="mine-count" class="num"></div>
+            <div class="row"><button class="cta" id="mine-fly" type="button">Watch Santa arrive</button><button class="cta ghost" id="mine-clear" type="button">Change</button></div>
+          </div>
+          <div class="search" id="search">
+            <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Find your town or city" aria-label="Find your town or city" aria-controls="sugg" aria-autocomplete="list">
+            <ul id="sugg" role="listbox"></ul>
+          </div>
+        </section>
+        <section class="panel card" id="p-next" aria-label="Up next">
+          <div class="eyebrow"><span>Up next</span><span id="next-count" class="num"></span></div>
+          <ol id="upnext"></ol>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="timeline" class="panel">
+    <button id="play" type="button" aria-label="Pause"><svg class="i" viewBox="0 0 24 24" id="play-ico"><path d="M8 5v14M16 5v14"/></svg></button>
+    <div id="speeds" class="seg" role="group" aria-label="Playback speed">
+      <button type="button" data-speed="1" aria-pressed="false">1×</button>
+      <button type="button" data-speed="10" aria-pressed="true">10×</button>
+      <button type="button" data-speed="60" aria-pressed="false">60×</button>
+      <button type="button" data-speed="600" aria-pressed="false">600×</button>
+    </div>
+    <div class="scrub"><input id="scrub" type="range" min="0" max="10000" step="1" value="0" aria-label="Flight timeline"><div id="ticks"></div></div>
+    <div id="clock" class="num"><b id="clock-utc">–</b><span id="clock-you"></span></div>
+    <button id="live" type="button" aria-pressed="false"><i></i>Live</button>
+  </div>
+</div>
+
+<div class="lbl" id="lbl-next"></div>
+<div class="lbl" id="lbl-mine"></div>
+
+<div id="about" role="dialog" aria-modal="true" aria-labelledby="about-h">
+  <div class="card panel">
+    <h2 class="serif" id="about-h">How Sleighline works</h2>
+    <p>Santa visits 7,342 towns and cities, each close to its own local midnight. He leaves the North Pole at 09:30 UTC on 24 December, starts where Christmas Day arrives first in the Pacific, and works west one time zone at a time, finishing in American Samoa about 26 hours later. Inside each time zone the order is a short tour computed from the cities' positions.</p>
+    <p>Before Christmas Eve the tracker plays a preview of the flight. From 08:30 UTC on 24 December it follows Santa live; you can always scrub the timeline or speed it up.</p>
+    <h3>What you are looking at</h3>
+    <ul>
+      <li>The Earth is NASA's Blue Marble Next Generation, recoloured with the real December 2025 MODIS snow cover and the sea ice measured on 24 December 2025.</li>
+      <li>Clouds are the actual cloud deck of 24 December 2025, extracted from NOAA-20 and Suomi NPP VIIRS imagery. North of about 57°N the polar night left no daylight picture, so the Arctic clouds there are a stand-in made from real Southern Ocean cloud texture.</li>
+      <li>City lights come from the Suomi NPP VIIRS 2012 night-light composite; relief from NOAA ETOPO1.</li>
+      <li>The Sun, Moon and stars sit where they really are for the moment shown. Christmas Eve 2026 has a full Moon, so the night side is moonlit.</li>
+      <li>The sky is NASA's Deep Star Maps 2020 (Hipparcos, Tycho-2 and Gaia); the Moon is the LRO colour and elevation kit.</li>
+      <li>The sleigh and reindeer are modelled in 3D and drawn far larger than life, so you can see them against a whole planet.</li>
+    </ul>
+    <h3>Numbers</h3>
+    <p>Gift counts are estimates that share about two billion gifts across the stops in proportion to city population (Natural Earth). Speed and distance are measured along Santa's great-circle route.</p>
+    <h3>Credits</h3>
+    <p>NASA Earth Observatory and GIBS, NASA Scientific Visualization Studio, NOAA NCEI, Natural Earth. Rendering with three.js.</p>
+    <div class="row"><button class="cta" id="about-close" type="button">Back to the flight</button></div>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
