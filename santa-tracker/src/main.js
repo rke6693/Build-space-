@@ -6,13 +6,17 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Route } from './route.js';
-import { moonPhase } from './astro.js';
+import { moonPhase, latLonToVec } from './astro.js';
 import { createEarth, SUN_I } from './earth.js';
 import { createSky } from './sky.js';
 import { createTeam } from './sleigh.js';
 import { createRouteLine, createStops, createRibbon, createSparkles, createBeacon } from './trail.js';
 import { createUI, store } from './ui.js';
 import { SleighAudio } from './audio.js';
+import { createAurora } from './aurora.js';
+import { createMiniMap } from './minimap.js';
+import { createWindows } from './windows.js';
+import { loadPrefs, savePrefs, createSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
 const bootBar = $('boot-bar');
@@ -161,6 +165,9 @@ async function boot() {
 // ---------------------------------------------------------------- app
 function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
   let pixelRatio = pr0;
+  const maxPR = tier === 'low' ? 1.5 : 2;
+  const prefs = loadPrefs();
+  const save = () => savePrefs(prefs);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 1e-5, 3000);
   camera.position.set(0, 1.5, 3.2);
@@ -199,6 +206,8 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
   scene.add(sparkles.object);
   const beacon = createBeacon();
   scene.add(beacon);
+  const aurora = createAurora();
+  scene.add(aurora.object);
 
   const team = createTeam();
   const santa = new THREE.Group();
@@ -254,8 +263,53 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
 
   // ---- audio
   const audio = new SleighAudio();
+  audio.setVolume(prefs.volume / 100);
+
+  // ---- windows: minimise, dock, consolidated layout, immersive view
+  const windows = createWindows({ prefs, save, onLayout: () => applyViewOffset() });
+
+  // In the single-column layout the open window sits over the middle of the
+  // screen: slide the view down so Santa lands in the clear space beneath it.
+  const deckEl = $('deck');
+  const footEl = $('foot');
+  const topEl = document.querySelector('#hud .top');
+  const cdEl = $('countdown');
+  let viewShift = 0;
+  function applyViewOffset(snap = false) {
+    let want = 0;
+    if (!windows.immersive && innerWidth <= 860) {
+      let top = topEl.getBoundingClientRect().bottom;
+      const card = deckEl.classList.contains('min') ? null : deckEl.querySelector('.card.show');
+      if (card) top = Math.max(top, card.getBoundingClientRect().bottom);
+      if (cdEl.classList.contains('on')) top = Math.max(top, cdEl.getBoundingClientRect().bottom);
+      const bottom = footEl.getBoundingClientRect().top;
+      if (bottom - top > 80) want = Math.max(0, Math.min(innerHeight * 0.3, (top + bottom) / 2 - innerHeight / 2));
+    }
+    viewShift = snap ? want : viewShift + (want - viewShift) * 0.25;
+    if (Math.abs(viewShift) < 0.5) camera.clearViewOffset();
+    else camera.setViewOffset(innerWidth, innerHeight, 0, -viewShift, innerWidth, innerHeight);
+    camera.updateProjectionMatrix();
+  }
+
+  // ---- layers, picture quality
+  const L = prefs.layers;
+  function applyLayers() {
+    earth.clouds.visible = L.clouds;
+    earth.uniforms.cloudAmt.value = L.clouds ? 1 : 0;
+    earth.atmoUniforms.airglowI.value = L.airglow ? 1 : 0;
+    routeLine.object.visible = L.route;
+    stops.object.visible = L.stops;
+    sparkles.object.visible = L.trail;
+    aurora.object.visible = L.aurora;
+  }
+  function applyQuality() {
+    bloom.enabled = prefs.quality !== 'saver';
+    if (prefs.quality === 'saver') setPR(Math.min(devicePixelRatio || 1, 1));
+    else if (prefs.quality === 'high') setPR(Math.min(devicePixelRatio || 1, maxPR));
+  }
 
   // ---- UI
+  let idleT = 0; // director mode: seconds since the viewer last steered
   const actions = {
     setMode(m) {
       if (m === 'live') {
@@ -282,7 +336,7 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
       S.simMs = S.day0 + sec * 1000;
       ribbon.reset();
     },
-    setCam(c) { setCam(c); ui.paintTransport(); },
+    setCam(c) { idleT = 0; setCam(c); ui.paintTransport(); },
     flyToStop(i) {
       S.mode = 'preview';
       S.simMs = route.stopTime(i, S.day0) - 45e3;
@@ -292,15 +346,102 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
       if (S.cam === 'globe') setCam('follow');
       ui.paintTransport();
     },
-    async toggleSound() {
+    toggleSound() { return actions.setBells(!audio.on); },
+    async setBells(on) {
       try {
-        if (audio.on) audio.stop();
-        else await audio.start();
+        if (on) await audio.start();
+        else audio.stop();
       } catch { /* audio unavailable */ }
+      ui.el.snd.setAttribute('aria-pressed', String(audio.on));
+      if (settings.open) settings.sync();
       return audio.on;
     },
+    async setMusic(on) {
+      try { await audio.setMusic(on); } catch { /* audio unavailable */ }
+      if (settings.open) settings.sync();
+      if (!audio.musicOn) settings.setSong('');
+      return audio.musicOn;
+    },
+    audioState: () => ({ bells: audio.on, music: audio.musicOn }),
+    chime: (k) => audio.chime(k),
+    applyPrefs(path) {
+      if (path.startsWith('layers.')) applyLayers();
+      else if (path === 'quality') applyQuality();
+      else if (path === 'volume') audio.setVolume(prefs.volume / 100);
+      else if (path === 'caption') document.body.classList.toggle('cap', prefs.caption);
+      else if (path === 'director') idleT = 0;
+    },
+    setLayout: (l) => windows.setLayout(l),
+    minimizeAll: () => windows.minimizeAll(),
+    restoreAll: () => windows.restoreAll(),
+    toggleImmersive: () => windows.toggleImmersive(),
+    setUnits: (u) => ui.setUnits(u),
+    showAbout: (on) => ui.about(on),
+    tabChanged: () => applyViewOffset(),
   };
-  const ui = createUI({ route, S, actions });
+  const ui = createUI({ route, S, prefs, actions, setChip: (id, t) => windows.setChip(id, t) });
+  const settings = createSettings({ prefs, save, S, actions });
+  audio.onSong = (title) => settings.setSong(title);
+  const minimap = createMiniMap({
+    canvas: $('map'),
+    route,
+    tex,
+    onPick(lat, lon) {
+      idleT = 0;
+      setCam('globe', new THREE.Vector3(...latLonToVec(lat, lon)));
+      ui.paintTransport();
+    },
+  });
+  $('map').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { idleT = 0; setCam('globe', santaPos.clone()); ui.paintTransport(); }
+  });
+  controls.addEventListener('start', () => { idleT = 0; });
+
+  // ---- keyboard
+  const typing = (t) => t && ((t.tagName === 'INPUT' && !['range', 'checkbox', 'button'].includes(t.type)) || t.tagName === 'TEXTAREA' || t.isContentEditable);
+  addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (typing(t)) return;
+    const k = e.key;
+    if (k === 'Escape') {
+      if (settings.keysOpen) settings.showKeys(false);
+      else if (ui.aboutOpen) ui.about(false);
+      else if (settings.open) settings.setOpen(false);
+      else if (windows.immersive) windows.setImmersive(false);
+      return;
+    }
+    if (settings.keysOpen || ui.aboutOpen) return;
+    if (t?.tagName === 'INPUT' && t.type === 'range' && k.startsWith('Arrow')) return;
+    const onButton = t?.tagName === 'BUTTON';
+    switch (k) {
+      case ' ':
+        if (onButton) return;
+        actions.togglePlay();
+        break;
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        actions.scrubTo((S.simMs - S.day0) / 1000 + (e.shiftKey ? 3600 : 300) * (k === 'ArrowLeft' ? -1 : 1));
+        ui.paintTransport();
+        break;
+      case '1': actions.setCam('follow'); break;
+      case '2': actions.setCam('cinematic'); break;
+      case '3': actions.setCam('globe'); break;
+      case 'l': case 'L': actions.setMode('live'); break;
+      case 'i': case 'I': windows.toggleImmersive(); break;
+      case 'm': case 'M': windows.toggleAll(); break;
+      case 'c': case 'C':
+        if (innerWidth > 860) windows.setLayout(prefs.layout === 'stack' ? 'spread' : 'stack');
+        break;
+      case 'b': case 'B': actions.toggleSound(); break;
+      case 'j': case 'J': actions.setMusic(!audio.musicOn); break;
+      case 'f': case 'F': ui.toggleFullscreen(); break;
+      case 's': case 'S': settings.toggle(); break;
+      case '?': settings.showKeys(true); break;
+      default: return;
+    }
+    e.preventDefault();
+  });
 
   // ---- camera modes
   const tmpM = new THREE.Matrix4();
@@ -328,7 +469,7 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
   // pull back on tall screens so the whole team fits the narrower field of view
   const portraitK = () => Math.min(1.7, Math.max(1, (innerHeight / innerWidth) ** 0.6));
 
-  function setCam(c) {
+  function setCam(c, lookAt = null) {
     const was = S.cam;
     S.cam = c;
     store.set('cam', c);
@@ -343,7 +484,10 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
       controls.minDistance = 1.08;
       controls.maxDistance = 14;
       toTarget = new THREE.Vector3();
-      toPos = p.clone().normalize().multiplyScalar(3.1).addScaledVector(right, 0.6);
+      if (lookAt) {
+        const r = was === 'globe' && !tween ? Math.min(6, Math.max(1.8, camera.position.length())) : 2.6;
+        toPos = lookAt.clone().normalize().multiplyScalar(r);
+      } else toPos = p.clone().normalize().multiplyScalar(3.1).addScaledVector(right, 0.6);
     } else {
       controls.minDistance = 0.016;
       controls.maxDistance = 1.5;
@@ -351,7 +495,7 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
       const d = (c === 'cinematic' ? CINE_D : CHASE_D) * portraitK();
       toPos = p.clone().add(chaseOffset(d, santaFwd, up, right, c === 'cinematic' ? -0.6 : 1));
     }
-    if (reduceMotion || was === c) {
+    if (reduceMotion || (was === c && !lookAt)) {
       camera.position.copy(toPos);
       controls.target.copy(toTarget);
       tween = null;
@@ -405,9 +549,23 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
 
   setCam(store.get('cam', 'follow') === 'globe' ? 'globe' : 'follow');
 
+  let skipAcc = 0;
+  const NEXT_CAM = { follow: 'cinematic', cinematic: 'globe', globe: 'follow' };
+  const tele = { heading: 0, sunAlt: 0, rate: 0, lat: 90, lon: 0 };
+  const east = new THREE.Vector3();
+  const north = new THREE.Vector3();
+
   function frame(ts) {
     timer.update(ts);
-    const dt = Math.min(timer.getDelta(), 0.1);
+    let raw = timer.getDelta();
+    if (prefs.quality === 'saver') {
+      // battery saver: about 30 frames a second
+      skipAcc += raw;
+      if (skipAcc < 1 / 32) return;
+      raw = skipAcc;
+    }
+    skipAcc = 0;
+    const dt = Math.min(raw, 0.1);
     realT += dt;
     const nowMs = Date.now();
     if (S.mode === 'live') S.simMs = nowMs;
@@ -428,6 +586,8 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
     earth.uniforms.cloudShift.value = (s / 86400) * 0.004; // slow eastward drift
     sunLight.position.copy(sky.sunDir).multiplyScalar(10);
     moonLight.position.copy(sky.moonDir).multiplyScalar(10);
+    aurora.uniforms.sunDir.value.copy(sky.sunDir);
+    aurora.uniforms.time.value = realT;
 
     // Santa
     route.state(s, st);
@@ -464,7 +624,7 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
     ribbon.push(tail, Math.max(0.00004, camDist * 0.0025), Math.max(0.03, camDist * 0.6));
     ribbon.uniforms.time.value = realT;
     ribbon.uniforms.width.value = 0.009;
-    ribbon.object.visible = st.phase !== 'prep' && st.phase !== 'home';
+    ribbon.object.visible = L.trail && st.phase !== 'prep' && st.phase !== 'home';
     if (!jump) sparkles.shift(new THREE.Vector3().subVectors(santaPos, prevSanta).multiplyScalar(0.92));
     if (st.speedKmh > 1 && !reduceMotion) {
       const n = Math.min(12, Math.ceil(dt * 160));
@@ -485,6 +645,16 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
     beacon.visible = bFade > 0.01;
     beacon.scale.setScalar(0.035 + 0.01 * Math.sin(realT * 3));
 
+    // director mode: cut to the next camera after a spell without input
+    if (prefs.director && !tween) {
+      idleT += dt;
+      if (idleT > 22) {
+        idleT = 0;
+        setCam(NEXT_CAM[S.cam] || 'follow');
+        ui.paintTransport();
+      }
+    }
+
     // camera
     if (tween) {
       tween.t = Math.min(1, tween.t + dt / 1.6);
@@ -495,8 +665,17 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
         const r = new THREE.Vector3().crossVectors(santaFwd, up);
         tween.toPos = santaPos.clone().add(chaseOffset((tween.mode === 'cinematic' ? CINE_D : CHASE_D) * portraitK(), santaFwd, up, r, tween.mode === 'cinematic' ? -0.6 : 1));
       }
-      const midLift = Math.sin(Math.PI * e) * (tween.mode === 'globe' ? 0 : 0.6);
-      camera.position.lerpVectors(tween.fromPos, tween.toPos, e).addScaledVector(camera.position.clone().normalize(), midLift * 0.3);
+      if (tween.mode === 'globe') {
+        // swing around the planet, never through it
+        const fl = tween.fromPos.length();
+        const tl = tween.toPos.length();
+        const fd = tween.fromPos.clone().normalize();
+        const qa = new THREE.Quaternion().setFromUnitVectors(fd, tween.toPos.clone().normalize());
+        camera.position.copy(fd.applyQuaternion(new THREE.Quaternion().slerp(qa, e))).multiplyScalar(fl + (tl - fl) * e);
+      } else {
+        const midLift = Math.sin(Math.PI * e) * 0.6;
+        camera.position.lerpVectors(tween.fromPos, tween.toPos, e).addScaledVector(camera.position.clone().normalize(), midLift * 0.3);
+      }
       controls.target.lerpVectors(tween.fromTarget, tween.toTarget, e);
       if (tween.t >= 1) tween = null;
       haveFrame = false;
@@ -531,15 +710,28 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
     if (tUI > 0.12) {
       tUI = 0;
       applyViewOffset();
-      ui.update({ s, st, now: nowMs, moon: mp });
+      // telemetry for the journey window
+      const lonR = Math.atan2(-up.z, up.x);
+      east.set(-Math.sin(lonR), 0, -Math.cos(lonR));
+      north.crossVectors(up, east);
+      tele.heading = THREE.MathUtils.radToDeg(Math.atan2(santaFwd.dot(east), santaFwd.dot(north)));
+      tele.sunAlt = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(up.dot(sky.sunDir), -1, 1)));
+      tele.lat = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(up.y, -1, 1)));
+      tele.lon = THREE.MathUtils.radToDeg(lonR);
+      tele.rate = (route.state(s + 300, stB).gifts - route.state(s - 300, stA).gifts) / 600;
+      ui.update({ s, st, now: nowMs, moon: mp, tele });
+      minimap.draw({ sunDir: sky.sunDir, moonDir: sky.moonDir, santa: st.pos, i: st.i, phase: st.phase, mine: S.mine, s, t: realT });
       // floating labels for the next stop and the viewer's stop
       const nxt = st.phase === 'prep' || st.phase === 'outbound' ? 0 : st.i + 1;
-      if (nxt < route.n && st.phase !== 'home' && st.phase !== 'return') {
+      if (!L.labels) {
+        ui.placeLabel(ui.el['lbl-next'], '', null);
+        ui.placeLabel(ui.el['lbl-mine'], '', null);
+      } else if (nxt < route.n && st.phase !== 'home' && st.phase !== 'return') {
         const p = new THREE.Vector3().fromArray(route.v(nxt)).multiplyScalar(1.001);
         const near = camera.position.distanceTo(p) < 0.35 || S.cam === 'globe';
         ui.placeLabel(ui.el['lbl-next'], route.name[nxt], near ? screenOf(p) : null);
       } else ui.placeLabel(ui.el['lbl-next'], '', null);
-      if (S.mine >= 0) {
+      if (!L.labels) { /* hidden */ } else if (S.mine >= 0) {
         const p = new THREE.Vector3().fromArray(route.v(S.mine)).multiplyScalar(1.001);
         ui.placeLabel(ui.el['lbl-mine'], `${route.name[S.mine]} · you`, camera.position.distanceTo(p) < 2.6 ? screenOf(p) : null);
       } else ui.placeLabel(ui.el['lbl-mine'], '', null);
@@ -551,8 +743,9 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
     frameAcc += dt;
     if (frameAcc > 2.5) {
       const avg = frameAcc / frames;
-      if (avg > 0.034 && pixelRatio > 0.75) setPR(Math.max(0.75, pixelRatio - 0.25));
-      else if (avg < 0.017 && pixelRatio < Math.min(devicePixelRatio || 1, tier === 'low' ? 1.5 : 2) - 0.01) setPR(Math.min(devicePixelRatio || 1, pixelRatio + 0.25));
+      if (prefs.quality !== 'auto') { /* fixed resolution */ }
+      else if (avg > 0.034 && pixelRatio > 0.75) setPR(Math.max(0.75, pixelRatio - 0.25));
+      else if (avg < 0.017 && pixelRatio < Math.min(devicePixelRatio || 1, maxPR) - 0.01) setPR(Math.min(devicePixelRatio || 1, pixelRatio + 0.25));
       frames = 0;
       frameAcc = 0;
     }
@@ -562,7 +755,7 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
       $('boot').classList.add('gone');
       setTimeout(() => $('boot').remove(), 1200);
     }
-    if (!hdRequested && realT > 3 && tier === 'high' && renderer.capabilities.maxTextureSize >= 8192) {
+    if (!hdRequested && realT > 3 && tier === 'high' && prefs.quality !== 'saver' && renderer.capabilities.maxTextureSize >= 8192) {
       hdRequested = true;
       loadHD();
     }
@@ -585,6 +778,7 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
       const old = [tex.day, tex.night, tex.clouds];
       earth.setTextures({ day: d, night: n, clouds: c });
       Object.assign(tex, { day: d, night: n, clouds: c });
+      minimap.setDay(d);
       setTimeout(() => old.forEach((t) => t.dispose()), 2000);
     } catch { /* stay on 4K */ }
   }
@@ -596,28 +790,14 @@ function start({ renderer, route, tex, aniso, pixelRatio: pr0 }) {
     applyViewOffset(true);
   });
 
-  // In the single-column layout the open card sits over the middle of the
-  // screen: slide the view down so Santa lands in the clear space beneath it.
-  const cardsEl = document.querySelector('.cards');
-  const tlEl = document.getElementById('timeline');
-  let viewShift = 0;
-  function applyViewOffset(snap = false) {
-    let want = 0;
-    if (innerWidth <= 860) {
-      const card = cardsEl.querySelector('.card.show');
-      const top = card ? card.getBoundingClientRect().bottom : 0;
-      const bottom = tlEl.getBoundingClientRect().top;
-      if (bottom - top > 80) want = Math.max(0, Math.min(innerHeight * 0.3, (top + bottom) / 2 - innerHeight / 2));
-    }
-    viewShift = snap ? want : viewShift + (want - viewShift) * 0.25;
-    if (Math.abs(viewShift) < 0.5) camera.clearViewOffset();
-    else camera.setViewOffset(innerWidth, innerHeight, 0, -viewShift, innerWidth, innerHeight);
-    camera.updateProjectionMatrix();
-  }
+  windows.apply();
+  applyLayers();
+  applyQuality();
+  document.body.classList.toggle('cap', prefs.caption);
   applyViewOffset(true);
 
   renderer.setAnimationLoop(frame);
-  window.__sleighline = { S, camera, controls, setCam, route, scene, renderer, tex, sky, earth, bloom, composer };
+  window.__sleighline = { S, camera, controls, setCam, route, scene, renderer, tex, sky, earth, bloom, composer, aurora, prefs, windows, settings, ui, minimap, actions };
 }
 
 boot().catch((e) => fail(`Something went wrong starting the tracker: ${e.message}`));

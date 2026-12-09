@@ -68,6 +68,7 @@ uniform sampler2D normalMap;
 uniform sampler2D maskMap;
 uniform sampler2D cloudMap;
 uniform float cloudShift;
+uniform float cloudAmt;
 uniform float relief;
 uniform float lightsGain;
 uniform float sunI;
@@ -106,7 +107,7 @@ void main() {
 
   // cloud shadows: look up the deck along the sun ray
   vec2 sh = vec2(dot(sunDir, E) / max(length(N0.xz), 0.08) / (2.0 * PI), dot(sunDir, Nn) / PI) * 0.0045;
-  float cs = TEX(cloudMap, uv + vec2(cloudShift, 0.0) - sh, pb).r;
+  float cs = TEX(cloudMap, uv + vec2(cloudShift, 0.0) - sh, pb).r * cloudAmt;
   float shadow = 1.0 - 0.62 * smoothstep(0.1, 0.9, cs) * smoothstep(0.0, 0.15, mu0);
 
   vec3 col = albedo * sunCol * NL * shadow * (1.0 - 0.35 * water);
@@ -121,7 +122,7 @@ void main() {
   col += water * Fv * vec3(0.10, 0.22, 0.45) * sunI * 0.22 * day;
 
   // moonlight (Christmas Eve 2026 is a full moon)
-  float cloudHere = TEX(cloudMap, uv + vec2(cloudShift, 0.0), pb).r;
+  float cloudHere = TEX(cloudMap, uv + vec2(cloudShift, 0.0), pb).r * cloudAmt;
   float night = 1.0 - day;
   float ML = max(dot(N, moonDir), 0.0);
   vec3 moonCol = vec3(0.55, 0.66, 0.90) * moonLight;
@@ -183,6 +184,7 @@ const atmoFrag = /* glsl */ `
 varying vec3 vPos;
 uniform vec3 sunDir;
 uniform float atmoI;
+uniform float airglowI;
 const float RP = 1.0;
 const float RA = ${ATMO_R.toFixed(7)};
 const float HR = 8.0 / 6371.0;
@@ -255,7 +257,7 @@ void main() {
   float L1 = g1.x < g1.y ? max(min(g1.y, tEnd) - max(g1.x, 0.0), 0.0) : 0.0;
   vec3 pc = ro + rd * max(-dot(ro, rd), 0.0);
   float darkSide = smoothstep(0.05, -0.25, dot(normalize(pc), sunDir));
-  col += vec3(0.32, 1.0, 0.45) * max(L2 - L1, 0.0) * 0.22 * darkSide;
+  col += vec3(0.32, 1.0, 0.45) * max(L2 - L1, 0.0) * 0.22 * darkSide * airglowI;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -266,6 +268,7 @@ export function createEarth({ tex, quality }) {
     moonDir: { value: new THREE.Vector3(-1, 0, 0) },
     moonLight: { value: 0.18 },
     cloudShift: { value: 0 },
+    cloudAmt: { value: 1 },
     lightsGain: { value: 1.9 },
     sunI: { value: SUN_I },
   };
@@ -307,7 +310,7 @@ export function createEarth({ tex, quality }) {
     vertexShader: vert,
     fragmentShader: atmoFrag,
     defines: { STEPS: steps[0], LSTEPS: steps[1] },
-    uniforms: { sunDir: shared.sunDir, atmoI: { value: 9.0 } },
+    uniforms: { sunDir: shared.sunDir, atmoI: { value: 9.0 }, airglowI: { value: 1 } },
     side: THREE.BackSide,
     transparent: true,
     depthWrite: false,
@@ -328,5 +331,5 @@ export function createEarth({ tex, quality }) {
     if (t.night) cloudMat.uniforms.nightMap.value = t.night;
   }
 
-  return { group, earth, clouds, atmo, uniforms: shared, setTextures };
+  return { group, earth, clouds, atmo, uniforms: shared, atmoUniforms: atmoMat.uniforms, setTextures };
 }

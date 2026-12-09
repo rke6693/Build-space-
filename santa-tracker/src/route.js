@@ -12,6 +12,7 @@ export class Route {
     this.name = rows.map((r) => r[0]);
     this.region = rows.map((r) => r[1]);
     this.country = rows.map((r) => r[2]);
+    this.iso2 = rows.map((r) => r[3]);
     this.lat = Float32Array.from(rows, (r) => r[4]);
     this.lon = Float32Array.from(rows, (r) => r[5]);
     this.t = Float64Array.from(rows, (r) => r[6]); // s after Dec 24 00:00 UTC
@@ -36,6 +37,19 @@ export class Route {
       prev = v;
     }
     this.totalKm = acc + angle(prev, [0, 1, 0]) * R_KM;
+
+    // journey bookkeeping: distinct countries reached by each stop, and the
+    // stop that most recently brought in a new one
+    const seen = new Set();
+    this.countriesCum = new Uint16Array(this.n);
+    this.lastNewCountry = new Int32Array(this.n);
+    let lastNew = -1;
+    for (let i = 0; i < this.n; i++) {
+      if (!seen.has(this.country[i])) { seen.add(this.country[i]); lastNew = i; }
+      this.countriesCum[i] = seen.size;
+      this.lastNewCountry[i] = lastNew;
+    }
+    this.nCountries = seen.size;
 
     // search index: folded names, ranked by population
     this.fold = this.name.map(foldText);
@@ -144,6 +158,13 @@ export class Route {
 
   v(i) {
     return [this.vec[i * 3], this.vec[i * 3 + 1], this.vec[i * 3 + 2]];
+  }
+
+  /** flag emoji for a stop's country, or '' when the code is not a plain ISO pair */
+  flag(i) {
+    const c = this.iso2[i];
+    if (!/^[A-Z]{2}$/.test(c || '')) return '';
+    return String.fromCodePoint(...[...c].map((ch) => 0x1f1e6 + ch.charCodeAt(0) - 65));
   }
 
   label(i) {

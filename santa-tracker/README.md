@@ -12,11 +12,35 @@ near local midnight.
   places. It shows when Santa arrives in local time and in yours, and "Watch Santa
   arrive" flies the camera there.
 - **Cameras**: Follow (a chase camera behind the team), Cinematic (a slow orbit) and
-  Globe.
+  Globe. **Director mode** cuts between them by itself when you leave the view alone.
+- **Windows you control**: every window (Now, Your stop, Up next, Journey, Live map
+  and the timeline) has a minimise button. Minimised windows wait in a dock above the
+  timeline as chips that keep showing a live value; the timeline folds into a slim
+  bar. **Consolidated** layout folds every window into one tabbed window (phones
+  always use it). **Immersive view** hides everything but the picture, with an
+  optional large caption; the way back appears when you move the pointer or tap.
+- **Live map**: the same NASA imagery on a 2D map with the real day/night line, the
+  meridian where it is midnight, the points beneath the Sun and Moon, the route flown
+  so far, Santa and your stop. Click anywhere to swing the globe camera there.
+- **Journey**: progress through the night, countries visited (with flags), gifts a
+  second, the sleigh's heading, the Sun's altitude at the sleigh, and the most recent
+  deliveries.
+- **Alerts**: a notice and a chime 30, 10 and 1 minutes before Santa reaches your
+  stop and when he arrives, plus milestones (takeoff, every 500 million gifts, the
+  last stop, landing). "Copy" puts your stop's arrival time on the clipboard.
+- **Aurora**: curtains of oxygen green with a faint red-violet crown around both
+  geomagnetic poles (IGRF 2025). The ovals sit further from the pole on the night
+  side, only glow over dark ground, and fill with a soft glow when seen from orbit.
 - **Sound** (opt-in): synthesised sleigh bells and wind that follow the sleigh's
-  speed.
+  speed, and a music box that plays three traditional carols, with a volume control.
+- **Settings**: layers (route, stops, labels, stardust, clouds, aurora, airglow),
+  picture quality (adaptive, sharpest, battery saver at about 30 fps), units, alerts
+  and layout. Everything is remembered on the device.
+- **Keyboard**: Space play/pause, ←/→ five minutes (Shift: an hour), 1/2/3 cameras,
+  L live, I immersive, M minimise or restore all, C consolidate, B bells, J carols,
+  F full screen, S settings, ? the full list, Esc to close or leave immersive view.
 - Works on desktop and phones. The single-column layout keeps Santa in view below
-  the open card. Respects reduced-motion settings.
+  the open window. Respects reduced-motion settings.
 
 ## What makes it look real
 
@@ -40,6 +64,9 @@ The renderer (three.js, custom GLSL) does the following:
   maps use per-pixel spherical UVs so nothing pinches at the poles.
 - **Atmosphere**: ray-marched single scattering, Rayleigh and Mie, with the planet's
   shadow, plus the green 95 km oxygen **airglow** on the night limb.
+- **Aurora**: vertex-shader curtains 100–320 km high, built on the geomagnetic poles
+  and shaped by the Sun's direction. Ray detail fades to its mean where it would
+  alias, so the curtains stay clean from orbit.
 - **Sky**: the Sun, Moon and stars are placed from a low-precision ephemeris and
   sidereal time for the exact moment shown.
 - **Sleigh and team**: physically based materials (clearcoat lacquer, gold, velvet,
